@@ -1,12 +1,13 @@
 #include <netinet/in.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <poll.h>
+
 #define PORT 8080
+#define MAX_CLIENTS 10
 
 int main(void)
 {
@@ -49,44 +50,89 @@ int main(void)
         return 1;
     }
 
+    struct pollfd fds[MAX_CLIENTS];
+    memset(fds, 0, sizeof(fds));
+
+    fds[0].fd = server_fd;
+    fds[0].events = POLLIN;
+    int nfds = 1;
+
     printf("Escuchando en puerto %d\n", PORT);
 
     while (1)
     {
-        int client_fd = accept(server_fd, NULL, NULL);
-        if (client_fd < 0)
+        int activity = poll(fds, nfds, -1);
+        if (activity < 0)
         {
-            perror("Accept error");
-            continue;
+            perror("Poll error");
+            break;
         }
 
-        char buffer[1024];
-        memset(buffer, 0, sizeof(buffer));
-
-        while (1)
+        if (fds[0].revents & POLLIN)
         {
-            ssize_t bytes_recv = recv(client_fd, buffer, sizeof(buffer), 0);
-            if (bytes_recv == 0)
+            int client_fd = accept(server_fd, NULL, NULL);
+            if (client_fd < 0)
             {
-                break;
+                perror("Accept error");
             }
-            else if (bytes_recv < 0)
+            else if (nfds < MAX_CLIENTS)
             {
-                perror("Client error");
-                break;
+                fds[nfds].fd = client_fd;
+                fds[nfds].events = POLLIN;
+                fds[nfds].revents = 0;
+                nfds++;
+                printf("New client connected (fd=%d). Total connected: %d\n", client_fd, nfds - 1);
             }
-            else if (bytes_recv > 0)
+            else
             {
-                ssize_t bytes_send = send(client_fd, buffer, bytes_recv, 0);
-                if (bytes_send < 0)
+                printf("Server full, rejecting client.\n");
+                close(client_fd);
+            }
+        }
+
+        for (int i = 1; i < nfds; i++)
+        {
+            int disconnect = 0;
+
+            if (fds[i].revents == 0)
+            {
+                continue;
+            }
+
+            if (fds[i].revents & (POLLIN | POLLHUP | POLLERR))
+            {
+                char buffer[1024];
+                ssize_t bytes = recv(fds[i].fd, buffer, sizeof(buffer) - 1, 0);
+
+                if (bytes > 0)
                 {
-                    perror("send() error");
-                    break;
-                } // here in the future I should add the case for partial sending
+                    ssize_t bytes_send = send(fds[i].fd, buffer, bytes, 0);
+                    if (bytes_send < 0)
+                    {
+                        perror("Send error");
+                        disconnect = 1;
+                    }
+                }
+                else if (bytes == 0)
+                {
+                    printf("Client (fd=%d) disconnected.\n", fds[i].fd);
+                    disconnect = 1;
+                }
+                else
+                {
+                    perror("Recv error");
+                    disconnect = 1;
+                }
+
+                if (disconnect)
+                {
+                    close(fds[i].fd);
+                    fds[i] = fds[nfds - 1];
+                    nfds--;
+                    i--;
+                }
             }
         }
-
-        close(client_fd);
     }
 
     return 0;
