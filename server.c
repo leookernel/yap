@@ -8,6 +8,13 @@
 
 #define PORT 8080
 #define MAX_CLIENTS 10
+#define GREET_ASK "What's the name?\n"
+
+struct clientInfo
+{
+    char username[40];
+    int hasUsername;
+};
 
 int main(void)
 {
@@ -51,6 +58,8 @@ int main(void)
     }
 
     struct pollfd fds[MAX_CLIENTS];
+    struct clientInfo clients[MAX_CLIENTS];
+    memset(clients, 0, sizeof(clients));
     memset(fds, 0, sizeof(fds));
 
     fds[0].fd = server_fd;
@@ -77,10 +86,18 @@ int main(void)
             }
             else if (nfds < MAX_CLIENTS)
             {
+                memset(&clients[nfds], 0, sizeof(clients[nfds]));
+                ssize_t bytes = send(client_fd, GREET_ASK, strlen(GREET_ASK), 0);
+                if (bytes < 0)
+                {
+                    perror("Send error");
+                }
+
                 fds[nfds].fd = client_fd;
                 fds[nfds].events = POLLIN;
                 fds[nfds].revents = 0;
                 nfds++;
+
                 printf("New client connected (fd=%d). Total connected: %d\n", client_fd, nfds - 1);
             }
             else
@@ -106,12 +123,54 @@ int main(void)
 
                 if (bytes > 0)
                 {
+
+                    if (clients[i].hasUsername == 0)
+                    {
+                        while (bytes > 0 && (buffer[bytes - 1] == '\n' || buffer[bytes - 1] == '\r'))
+                        {
+                            bytes--;
+                        }
+
+                        if (bytes == 0)
+                        {
+                            ssize_t bytes2 = send(fds[i].fd, GREET_ASK, strlen(GREET_ASK), 0);
+                            if (bytes2 < 0)
+                            {
+                                perror("Send error");
+                            }
+                        }
+                        else
+                        {
+                            buffer[bytes] = '\0';
+                            snprintf(clients[i].username, sizeof(clients[i].username), "%s", buffer);
+                            clients[i].hasUsername = 1;
+                        }
+                    }
+                    else
+                    {
+                        for (int j = 1; j < nfds; j++)
+                        {
+                            if (j == i || clients[j].hasUsername == 0)
+                            {
+                                continue;
+                            }
+
+                            ssize_t bytes_send = send(fds[j].fd, buffer, bytes, 0);
+                            if (bytes_send < 0)
+                            {
+                                perror("Send error");
+                            }
+                        }
+                    }
+
+                    /*
                     ssize_t bytes_send = send(fds[i].fd, buffer, bytes, 0);
                     if (bytes_send < 0)
                     {
                         perror("Send error");
                         disconnect = 1;
                     }
+                    */
                 }
                 else if (bytes == 0)
                 {
