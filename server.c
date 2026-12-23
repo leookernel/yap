@@ -148,6 +148,17 @@ int main(void)
                     }
                     else
                     {
+
+                        while (bytes > 0 && (buffer[bytes - 1] == '\n' || buffer[bytes - 1] == '\r'))
+                        {
+                            bytes--;
+                        }
+
+                        // preparing text before loop
+                        buffer[bytes] = '\0';
+                        char out[1070];
+                        int len = snprintf(out, sizeof(out), "%s: %s\n", clients[i].username, buffer);
+
                         for (int j = 1; j < nfds; j++)
                         {
                             if (j == i || clients[j].hasUsername == 0)
@@ -155,7 +166,7 @@ int main(void)
                                 continue;
                             }
 
-                            ssize_t bytes_send = send(fds[j].fd, buffer, bytes, 0);
+                            ssize_t bytes_send = send(fds[j].fd, out, len, 0);
                             if (bytes_send < 0)
                             {
                                 perror("Send error");
